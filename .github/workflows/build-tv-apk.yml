@@ -2,11 +2,6 @@ name: Build VoraScreen TV APK
 
 on:
   push:
-    branches:
-      - main
-      - master
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version_name:
@@ -145,16 +140,18 @@ jobs:
             -PvorascreenVersionCode="${{ steps.meta.outputs.version_code }}"
 
       - name: Package APK output
+        shell: bash
         run: |
           mkdir -p release-artifacts
-          APK_SRC="android-tv/app/build/outputs/apk/release/app-release.apk"
-          if [[ ! -s "${APK_SRC}" ]]; then
-            echo "APK not found at ${APK_SRC}"
-            ls -la android-tv/app/build/outputs/apk/release/ || true
+          APK_SRC="$(find android-tv/app/build/outputs/apk -type f -name '*.apk' | head -n 1 || true)"
+          if [[ -z "${APK_SRC}" || ! -s "${APK_SRC}" ]]; then
+            echo "No APK was generated under android-tv/app/build/outputs/apk"
+            find android-tv/app/build -maxdepth 4 || true
             exit 1
           fi
+          echo "Found APK: ${APK_SRC}"
           cp "${APK_SRC}" "release-artifacts/VoraScreen-TV-v${{ steps.meta.outputs.version_name }}.apk"
-          cp "${APK_SRC}" "release-artifacts/VoraScreen-TV-latest.apk"
+          cp "${APK_SRC}" "release-artifacts/VoraScreen-TV.apk"
           ls -lh release-artifacts/
 
       - name: Upload APK workflow artifact
@@ -165,13 +162,12 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with TV APK
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.publish_release == 'true' || inputs.publish_release == true))
-        continue-on-error: true
+        if: github.event_name != 'workflow_dispatch' || github.event.inputs.publish_release == 'true' || inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: VoraScreen TV ${{ steps.meta.outputs.tag_name }}
           generate_release_notes: true
           files: |
+            release-artifacts/VoraScreen-TV.apk
             release-artifacts/VoraScreen-TV-v${{ steps.meta.outputs.version_name }}.apk
-            release-artifacts/VoraScreen-TV-latest.apk
