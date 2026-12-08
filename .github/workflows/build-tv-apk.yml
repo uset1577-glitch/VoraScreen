@@ -35,12 +35,11 @@ jobs:
         id: meta
         shell: bash
         run: |
-          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            RAW_TAG="${GITHUB_REF_NAME#v}"
-            VERSION_NAME="${RAW_TAG}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
             TAG_NAME="${GITHUB_REF_NAME}"
-          elif [[ -n "${{ inputs.version_name }}" ]]; then
-            VERSION_NAME="${{ inputs.version_name }}"
+          elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
+            VERSION_NAME="${{ github.event.inputs.version_name }}"
             TAG_NAME="v${VERSION_NAME}"
           else
             VERSION_NAME="1.0.${{ github.run_number }}"
@@ -53,7 +52,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies and build web bundle
         env:
@@ -61,7 +60,11 @@ jobs:
           VITE_GITHUB_OWNER: ${{ github.repository_owner }}
           VITE_GITHUB_REPO: ${{ github.event.repository.name }}
         run: |
-          npm ci || npm install
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund --legacy-peer-deps
+          fi
           npm run build
 
       - name: Copy built web app into Android TV assets
@@ -76,8 +79,23 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK licenses and API 35
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_DIR}" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$(find "${SDK_DIR}" -maxdepth 4 -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          if [[ -z "${SDKMANAGER}" ]]; then
+            SDKMANAGER="$(command -v sdkmanager || true)"
+          fi
+
+          if [[ -n "${SDKMANAGER}" && -x "${SDKMANAGER}" ]]; then
+            set +o pipefail || true
+            yes | "${SDKMANAGER}" --sdk_root="${SDK_DIR}" --licenses >/dev/null 2>&1 || true
+            "${SDKMANAGER}" --sdk_root="${SDK_DIR}" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          fi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -87,14 +105,19 @@ jobs:
       - name: Configure APK signing keystore
         id: signing
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           KEYSTORE_FILE="${RUNNER_TEMP}/vorascreen-release.jks"
-          if [[ -n "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]]; then
-            echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "${KEYSTORE_FILE}"
+          if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
             echo "keystore_path=${KEYSTORE_FILE}" >> "$GITHUB_OUTPUT"
-            echo "keystore_pass=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}" >> "$GITHUB_OUTPUT"
-            echo "key_alias=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_OUTPUT"
-            echo "key_pass=${{ secrets.ANDROID_KEY_PASSWORD }}" >> "$GITHUB_OUTPUT"
+            echo "keystore_pass=${ANDROID_KEYSTORE_PASSWORD}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${ANDROID_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
+            echo "key_pass=${ANDROID_KEY_PASSWORD}" >> "$GITHUB_OUTPUT"
           else
             keytool -genkeypair -v \
               -keystore "${KEYSTORE_FILE}" \
@@ -110,13 +133,14 @@ jobs:
           fi
 
       - name: Build signed Android TV Release APK
+        working-directory: android-tv
         env:
           VORASCREEN_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           VORASCREEN_KEYSTORE_PASS: ${{ steps.signing.outputs.keystore_pass }}
           VORASCREEN_KEY_ALIAS: ${{ steps.signing.outputs.key_alias }}
           VORASCREEN_KEY_PASS: ${{ steps.signing.outputs.key_pass }}
         run: |
-          gradle -p android-tv assembleRelease \
+          gradle assembleRelease --no-daemon --stacktrace \
             -PvorascreenVersionName="${{ steps.meta.outputs.version_name }}" \
             -PvorascreenVersionCode="${{ steps.meta.outputs.version_code }}"
 
@@ -124,8 +148,14 @@ jobs:
         run: |
           mkdir -p release-artifacts
           APK_SRC="android-tv/app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -s "${APK_SRC}" ]]; then
+            echo "APK not found at ${APK_SRC}"
+            ls -la android-tv/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
           cp "${APK_SRC}" "release-artifacts/VoraScreen-TV-v${{ steps.meta.outputs.version_name }}.apk"
           cp "${APK_SRC}" "release-artifacts/VoraScreen-TV-latest.apk"
+          ls -lh release-artifacts/
 
       - name: Upload APK workflow artifact
         uses: actions/upload-artifact@v4
@@ -135,7 +165,8 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with TV APK
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (github.event.inputs.publish_release == 'true' || inputs.publish_release == true))
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}

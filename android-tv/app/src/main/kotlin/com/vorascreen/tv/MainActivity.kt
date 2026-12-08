@@ -3,6 +3,7 @@ package com.vorascreen.tv
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -36,10 +37,12 @@ class MainActivity : AppCompatActivity() {
         val clip = data.clipData
         if (clip != null) {
             for (i in 0 until clip.itemCount) {
-                clip.getItemAt(i).uri?.let { uris.add(it) }
+                val itemUri: Uri? = clip.getItemAt(i).uri
+                if (itemUri != null) uris.add(itemUri)
             }
         } else {
-            data.data?.let { uris.add(it) }
+            val singleUri: Uri? = data.data
+            if (singleUri != null) uris.add(singleUri)
         }
 
         callback.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
@@ -107,7 +110,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hideSystemBars() {
-        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+        }
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.hide(WindowInsetsCompat.Type.systemBars())
         controller.systemBarsBehavior =

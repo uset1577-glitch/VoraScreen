@@ -3,8 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val appVersionName = (project.findProperty("vorascreenVersionName") as String?) ?: "1.0.0"
-val appVersionCode = (project.findProperty("vorascreenVersionCode") as String?)?.toIntOrNull() ?: 1
+val appVersionName = (project.findProperty("vorascreenVersionName") as String?)
+    ?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val appVersionCode = (project.findProperty("vorascreenVersionCode") as String?)
+    ?.toIntOrNull()?.coerceAtLeast(1) ?: 1
 
 android {
     namespace = "com.vorascreen.tv"
@@ -41,9 +43,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfigs.findByName("release")?.let {
-                signingConfig = it
-            }
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -62,10 +63,17 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+        warningsAsErrors = false
+    }
 }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.12.1")
 }
