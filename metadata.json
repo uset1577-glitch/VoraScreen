@@ -1,0 +1,6 @@
+{
+  "name": "Salvapantallas TV",
+  "description": "Vista previa interactiva de aplicación de salvapantallas personalizado (DreamService) para Android TV y Google TV.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
