@@ -39,6 +39,8 @@ export interface UiStrings {
   localUsbLabel: string;
   comingSoonBadge: string;
   choosePhotos: string;
+  chooseFolder: string;
+  clearPhotos: string;
   muteTrailers: string;
   languageBtnLabel: string;
   languageAutoShort: string;
@@ -103,6 +105,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Local / USB',
     comingSoonBadge: 'Próximamente',
     choosePhotos: 'Elegir fotos',
+    chooseFolder: 'Carpeta USB',
+    clearPhotos: 'Restablecer',
     muteTrailers: 'Silenciar tráilers',
     languageBtnLabel: 'Idioma',
     languageAutoShort: 'Auto',
@@ -167,6 +171,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Local / USB',
     comingSoonBadge: 'Coming soon',
     choosePhotos: 'Choose photos',
+    chooseFolder: 'USB Folder',
+    clearPhotos: 'Reset',
     muteTrailers: 'Mute trailers',
     languageBtnLabel: 'Language',
     languageAutoShort: 'Auto',
@@ -231,6 +237,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Local / USB',
     comingSoonBadge: 'Bientôt',
     choosePhotos: 'Choisir des photos',
+    chooseFolder: 'Dossier USB',
+    clearPhotos: 'Réinitialiser',
     muteTrailers: 'Couper le son',
     languageBtnLabel: 'Langue',
     languageAutoShort: 'Auto',
@@ -295,6 +303,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Local / USB',
     comingSoonBadge: 'Em breve',
     choosePhotos: 'Escolher fotos',
+    chooseFolder: 'Pasta USB',
+    clearPhotos: 'Limpar',
     muteTrailers: 'Silenciar trailers',
     languageBtnLabel: 'Idioma',
     languageAutoShort: 'Auto',
@@ -359,6 +369,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Lokal / USB',
     comingSoonBadge: 'Demnächst',
     choosePhotos: 'Fotos wählen',
+    chooseFolder: 'USB-Ordner',
+    clearPhotos: 'Zurücksetzen',
     muteTrailers: 'Trailer stummschalten',
     languageBtnLabel: 'Sprache',
     languageAutoShort: 'Auto',
@@ -423,6 +435,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'Locale / USB',
     comingSoonBadge: 'Presto disponibile',
     choosePhotos: 'Scegli foto',
+    chooseFolder: 'Cartella USB',
+    clearPhotos: 'Ripristina',
     muteTrailers: 'Silenzia trailer',
     languageBtnLabel: 'Lingua',
     languageAutoShort: 'Auto',
@@ -487,6 +501,8 @@ const TRANSLATIONS: Record<SupportedLang, UiStrings> = {
     localUsbLabel: 'ローカル / USB',
     comingSoonBadge: '近日公開',
     choosePhotos: '写真を選ぶ',
+    chooseFolder: 'USBフォルダ',
+    clearPhotos: 'リセット',
     muteTrailers: '予告編を消音',
     languageBtnLabel: '言語',
     languageAutoShort: '自動',

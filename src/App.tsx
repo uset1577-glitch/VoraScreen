@@ -5,11 +5,13 @@ import {
   CloudOff,
   Film,
   FolderOpen,
+  FolderTree,
   GitBranch,
   Globe,
   Image as ImageIcon,
   Play,
   RefreshCw,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Volume2,
@@ -30,6 +32,12 @@ import {
   RealTrailerItem,
   ScreensaverMode,
 } from './types/media';
+import {
+  appendFilesToUsbGallery,
+  clearPersistedUsbPhotos,
+  loadPersistedUsbPhotos,
+  scanDirectoryHandleRecursively,
+} from './utils/usbStorage';
 
 type FocusTarget =
   | 'card-trailers'
@@ -165,12 +173,42 @@ export default function App() {
   const [trailerQueue, setTrailerQueue] = useState<RealTrailerItem[]>([]);
   const [usbPhotos, setUsbPhotos] =
     useState<LocalPhotoItem[]>(DEFAULT_USB_PHOTOS);
+  const [hasCustomUsbPhotos, setHasCustomUsbPhotos] = useState(false);
 
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const usbSignaturesRef = useRef<Set<string>>(new Set());
+  const customBlobUrlsRef = useRef<string[]>([]);
   const recentIdsRef = useRef<string[]>([]);
   const lastFetchedDateRef = useRef<string>(
     new Date().toISOString().slice(0, 10)
   );
   const isFetchingRef = useRef(false);
+
+  // Restore unlimited persisted USB photos from IndexedDB on load
+  useEffect(() => {
+    let cancelled = false;
+    void loadPersistedUsbPhotos().then((restored) => {
+      if (cancelled || restored.length === 0) return;
+      const sigs = new Set<string>();
+      const urls: string[] = [];
+      for (const item of restored) {
+        if (item.signature) sigs.add(item.signature);
+        if (item.imageUrl.startsWith('blob:')) urls.push(item.imageUrl);
+      }
+      usbSignaturesRef.current = sigs;
+      customBlobUrlsRef.current = urls;
+      setUsbPhotos(restored);
+      setHasCustomUsbPhotos(true);
+    });
+
+    return () => {
+      cancelled = true;
+      for (const url of customBlobUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      customBlobUrlsRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     document.title = ui.pageTitle;
@@ -708,24 +746,70 @@ export default function App() {
     handleOk,
   ]);
 
-  const handleLocalImagesUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const appendUsbFiles = useCallback(
+    async (files: Array<{ file: File; relativePath?: string }>) => {
+      if (files.length === 0) return;
+      const added = await appendFilesToUsbGallery(files, usbSignaturesRef.current);
+      if (added.length === 0) return;
 
-    const loaded: LocalPhotoItem[] = Array.from(files)
-      .filter((f) => f.type.startsWith('image/'))
-      .map((file, idx) => ({
-        id: `local-${Date.now()}-${idx}`,
-        name: file.name.replace(/\.[^/.]+$/, ''),
-        sourceLabel: 'USB / Local',
-        imageUrl: URL.createObjectURL(file),
-      }));
+      for (const item of added) {
+        if (item.imageUrl.startsWith('blob:')) {
+          customBlobUrlsRef.current.push(item.imageUrl);
+        }
+      }
 
-    if (loaded.length > 0) {
-      setUsbPhotos(loaded);
+      setUsbPhotos((prev) => (hasCustomUsbPhotos ? [...prev, ...added] : added));
+      setHasCustomUsbPhotos(true);
       setMode('LOCAL_IMAGES');
       setFocusTarget('card-usb');
+    },
+    [hasCustomUsbPhotos, setMode]
+  );
+
+  const handleLocalImagesUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const batch = Array.from(files).map((file) => ({
+      file,
+      relativePath: file.webkitRelativePath || undefined,
+    }));
+    e.target.value = '';
+    await appendUsbFiles(batch);
+  };
+
+  const handlePickUsbFolder = async () => {
+    const picker = (
+      window as unknown as {
+        showDirectoryPicker?: () => Promise<Parameters<typeof scanDirectoryHandleRecursively>[0]>;
+      }
+    ).showDirectoryPicker;
+
+    if (typeof picker === 'function') {
+      try {
+        const dirHandle = await picker();
+        const collected = await scanDirectoryHandleRecursively(dirHandle);
+        await appendUsbFiles(collected);
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // SecurityError in iframe or unsupported context -> fall back to directory input
+      }
     }
+
+    folderInputRef.current?.click();
+  };
+
+  const handleResetUsbPhotos = async () => {
+    for (const url of customBlobUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    customBlobUrlsRef.current = [];
+    usbSignaturesRef.current.clear();
+    await clearPersistedUsbPhotos();
+    setUsbPhotos(DEFAULT_USB_PHOTOS);
+    setHasCustomUsbPhotos(false);
   };
 
   const currentTrailer = trailerQueue[0] ?? null;
@@ -905,7 +989,10 @@ export default function App() {
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
+              if (
+                e.target === e.currentTarget &&
+                (e.key === 'Enter' || e.key === ' ')
+              ) {
                 e.preventDefault();
                 setMode('LOCAL_IMAGES');
               }
@@ -941,22 +1028,55 @@ export default function App() {
                 </p>
               </div>
 
-              <label
+              <div
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-2 text-xs font-medium text-white/75 hover:text-white transition-colors cursor-pointer"
+                className="flex flex-wrap items-center gap-x-4 gap-y-2"
               >
-                <FolderOpen className="w-3.5 h-3.5" />
-                <span>
-                  {ui.choosePhotos} ({usbPhotos.length})
-                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-white/75 hover:text-white transition-colors cursor-pointer">
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>
+                    {ui.choosePhotos} ({usbPhotos.length})
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={(e) => void handleLocalImagesUpload(e)}
+                    className="hidden"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => void handlePickUsbFolder()}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-white/65 hover:text-white transition-colors cursor-pointer"
+                >
+                  <FolderTree className="w-3.5 h-3.5" />
+                  <span>{ui.chooseFolder}</span>
+                </button>
+
                 <input
+                  ref={folderInputRef}
                   type="file"
                   accept="image/*"
                   multiple
-                  onChange={handleLocalImagesUpload}
+                  {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                  onChange={(e) => void handleLocalImagesUpload(e)}
                   className="hidden"
                 />
-              </label>
+
+                {hasCustomUsbPhotos && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetUsbPhotos()}
+                    aria-label={ui.clearPhotos}
+                    title={ui.clearPhotos}
+                    className="inline-flex items-center gap-1 text-xs text-white/45 hover:text-white/85 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

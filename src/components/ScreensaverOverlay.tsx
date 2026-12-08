@@ -142,7 +142,7 @@ export function ScreensaverOverlay({
     }
   }, [isMuted]);
 
-  // USB / Local photo slideshow rotation
+  // USB / Local photo slideshow rotation (supports unlimited galleries)
   useEffect(() => {
     if (mode !== 'LOCAL_IMAGES' || photos.length <= 1) return;
     const timer = setInterval(() => {
@@ -150,6 +150,12 @@ export function ScreensaverOverlay({
     }, 8000);
     return () => clearInterval(timer);
   }, [mode, photos.length]);
+
+  useEffect(() => {
+    if (photos.length > 0 && photoIdx >= photos.length) {
+      setPhotoIdx(0);
+    }
+  }, [photos.length, photoIdx]);
 
   // Immediate exit on any keyboard / remote key press
   useEffect(() => {
@@ -172,7 +178,10 @@ export function ScreensaverOverlay({
     month: 'short',
   });
 
-  const activePhoto = photos[photoIdx % photos.length];
+  const safePhotoIndex = photos.length > 0 ? photoIdx % photos.length : 0;
+  const activePhoto = photos[safePhotoIndex];
+  const nextPhoto =
+    photos.length > 1 ? photos[(safePhotoIndex + 1) % photos.length] : null;
 
   return (
     <div
@@ -340,11 +349,26 @@ export function ScreensaverOverlay({
 
       {mode === 'LOCAL_IMAGES' && activePhoto && (
         <>
+          {nextPhoto && (
+            <img
+              src={nextPhoto.imageUrl}
+              alt=""
+              aria-hidden="true"
+              referrerPolicy="no-referrer"
+              className="hidden"
+            />
+          )}
+
           <img
             key={activePhoto.id}
             src={activePhoto.imageUrl}
             alt={activePhoto.name}
             referrerPolicy="no-referrer"
+            onError={() => {
+              if (photos.length > 1) {
+                setPhotoIdx((prev) => (prev + 1) % photos.length);
+              }
+            }}
             className="absolute inset-0 w-full h-full object-cover animate-ken-burns transition-opacity duration-1000"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/25 pointer-events-none" />
@@ -356,16 +380,28 @@ export function ScreensaverOverlay({
             }`}
           >
             <span className="text-xs text-white/70">
-              {activePhoto.name} · {activePhoto.sourceLabel}
+              {activePhoto.name} · {activePhoto.sourceLabel} · {safePhotoIndex + 1}/{photos.length}
             </span>
-            <button
-              type="button"
-              onClick={onExit}
-              aria-label="Cerrar vista previa"
-              className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {photos.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setPhotoIdx((prev) => (prev + 1) % photos.length)}
+                  aria-label="Siguiente foto"
+                  className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md transition-colors cursor-pointer"
+                >
+                  <SkipForward className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onExit}
+                aria-label="Cerrar vista previa"
+                className="p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white backdrop-blur-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           <div className="absolute bottom-10 right-10 text-right pointer-events-none">
