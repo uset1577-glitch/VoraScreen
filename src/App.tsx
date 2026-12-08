@@ -38,6 +38,11 @@ import {
   loadPersistedUsbPhotos,
   scanDirectoryHandleRecursively,
 } from './utils/usbStorage';
+import {
+  checkStandaloneUpdates,
+  fetchStandaloneTrailers,
+  isStandaloneApkRuntime,
+} from './utils/standaloneApi';
 
 type FocusTarget =
   | 'card-trailers'
@@ -68,9 +73,13 @@ const WAIT_FOCUS_IDS: Array<{ id: SettingsFocusId; value: number }> = [
   { id: 'wait-10', value: 10 },
 ];
 
-const APP_VERSION = '1.0.0';
-const DEFAULT_GITHUB_OWNER = '';
-const DEFAULT_GITHUB_REPO = 'VoraScreen';
+const APP_VERSION =
+  (typeof window !== 'undefined' && window.VoraAndroid?.getAppVersion?.()) ||
+  import.meta.env.VITE_APP_VERSION ||
+  '1.0.0';
+const DEFAULT_GITHUB_OWNER = (import.meta.env.VITE_GITHUB_OWNER || '').trim();
+const DEFAULT_GITHUB_REPO =
+  (import.meta.env.VITE_GITHUB_REPO || '').trim() || 'VoraScreen';
 const STORAGE_KEY = 'gtv_screensaver_prefs_v4';
 
 interface StoredPrefs {
@@ -146,8 +155,14 @@ export default function App() {
   const rawLocale =
     prefs.languageOverride === 'auto' ? deviceLang.rawLocale : ui.bcp47;
 
+  const isDreamLaunch = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('dream') === '1',
+    []
+  );
   const [focusTarget, setFocusTarget] = useState<FocusTarget>('card-trailers');
-  const [isPreviewActive, setIsPreviewActive] = useState(false);
+  const [isPreviewActive, setIsPreviewActive] = useState(isDreamLaunch);
   const [showSystemSheet, setShowSystemSheet] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'screensaver' | 'updates'>('screensaver');
   const [settingsFocusId, setSettingsFocusId] =
@@ -228,15 +243,22 @@ export default function App() {
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
       try {
-        const excludeParam = recentIdsRef.current.slice(-50).join(',');
-        const res = await fetch(
-          `/api/trailers?lang=${encodeURIComponent(
-            langCode
-          )}&exclude=${encodeURIComponent(excludeParam)}`
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as { items?: RealTrailerItem[] };
-        const fresh = data.items ?? [];
+        const excludeIds = recentIdsRef.current.slice(-50);
+        let fresh: RealTrailerItem[] = [];
+
+        if (isStandaloneApkRuntime()) {
+          fresh = await fetchStandaloneTrailers(langCode, new Set(excludeIds));
+        } else {
+          const res = await fetch(
+            `/api/trailers?lang=${encodeURIComponent(
+              langCode
+            )}&exclude=${encodeURIComponent(excludeIds.join(','))}`
+          );
+          if (res.ok) {
+            const data = (await res.json()) as { items?: RealTrailerItem[] };
+            fresh = data.items ?? [];
+          }
+        }
         if (fresh.length === 0) return;
 
         setTrailerQueue((prev) => {
@@ -301,16 +323,21 @@ export default function App() {
 
     setIsCheckingUpdate(true);
     try {
-      const res = await fetch(
-        `/api/updates/check?owner=${encodeURIComponent(
-          owner
-        )}&repo=${encodeURIComponent(repo)}&current=${encodeURIComponent(
-          APP_VERSION
-        )}`
-      );
-      if (!res.ok) throw new Error('Update request failed');
-      const data = (await res.json()) as GitHubUpdateResult;
-      setUpdateResult(data);
+      if (isStandaloneApkRuntime()) {
+        const data = await checkStandaloneUpdates(owner, repo, APP_VERSION);
+        setUpdateResult(data);
+      } else {
+        const res = await fetch(
+          `/api/updates/check?owner=${encodeURIComponent(
+            owner
+          )}&repo=${encodeURIComponent(repo)}&current=${encodeURIComponent(
+            APP_VERSION
+          )}`
+        );
+        if (!res.ok) throw new Error('Update request failed');
+        const data = (await res.json()) as GitHubUpdateResult;
+        setUpdateResult(data);
+      }
     } catch {
       setUpdateResult({
         status: 'error',
@@ -1445,12 +1472,16 @@ export default function App() {
                     role="switch"
                     aria-checked={prefs.isSystemDefault}
                     onFocus={() => setSettingsFocusId('toggle-system-default')}
-                    onClick={() =>
+                    onClick={() => {
+                      const next = !prefs.isSystemDefault;
                       setPrefs((prev) => ({
                         ...prev,
-                        isSystemDefault: !prev.isSystemDefault,
-                      }))
-                    }
+                        isSystemDefault: next,
+                      }));
+                      if (next && window.VoraAndroid?.openScreensaverSettings) {
+                        window.VoraAndroid.openScreensaverSettings();
+                      }
+                    }}
                     className={`w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer outline-none ${
                       prefs.isSystemDefault ? 'bg-white/90' : 'bg-white/20'
                     }`}
@@ -1490,12 +1521,16 @@ export default function App() {
                       role="switch"
                       aria-checked={prefs.internalFallbackEnabled}
                       onFocus={() => setSettingsFocusId('toggle-backup')}
-                      onClick={() =>
+                      onClick={() => {
+                        const next = !prefs.internalFallbackEnabled;
                         setPrefs((prev) => ({
                           ...prev,
-                          internalFallbackEnabled: !prev.internalFallbackEnabled,
-                        }))
-                      }
+                          internalFallbackEnabled: next,
+                        }));
+                        if (next && window.VoraAndroid?.openOverlaySettings) {
+                          window.VoraAndroid.openOverlaySettings();
+                        }
+                      }}
                       className={`w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 cursor-pointer outline-none ${
                         prefs.internalFallbackEnabled
                           ? 'bg-white/90'
@@ -1734,7 +1769,13 @@ export default function App() {
           rawLocale={rawLocale}
           onNextTrailer={advanceTrailer}
           onToggleMute={toggleMute}
-          onExit={() => setIsPreviewActive(false)}
+          onExit={() => {
+            if (isDreamLaunch && window.VoraAndroid?.exitScreensaver) {
+              window.VoraAndroid.exitScreensaver();
+            } else {
+              setIsPreviewActive(false);
+            }
+          }}
         />
       )}
     </div>
